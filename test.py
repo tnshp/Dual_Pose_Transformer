@@ -33,6 +33,10 @@ def test_dual_mouse_model(df, model, config=None):
             'num_workers': 0
         }
 
+    # Disable logging and checkpointing during testing
+    config['log_dir'] = None
+    config['checkpoint_dir'] = None
+
     try:
         # Use MultiMiceDatasetLazy for compatibility with new training loop
         mice_dfs = split_data(df)
@@ -47,7 +51,8 @@ def test_dual_mouse_model(df, model, config=None):
                 'neck_y', 'nose_y', 'tail_base_y'
             ],
             video_size=config['video_size'],
-            normalize_mode=config['normalize_mode']
+            normalize_mode=config['normalize_mode'],
+            sampling_technique=None  # No sampling during testing
         )
 
         print(f"Dataset: {len(dataset)} sequences, {dataset.get_num_classes()} classes")
@@ -129,13 +134,17 @@ if __name__ == "__main__":
     print('Loading data...')
     PATH  = '/mnt/d/ML/Kaggle/MABe/Dataset/MABe-mouse-behavior-detection'
     lab = 'CautiousGiraffe'
-    df = load_data(PATH, lab)
-    df_list = split_data(df)
+    train_df, test_df = load_data(PATH, lab, split=0.7)
+    # test_df = load_data(PATH, lab, split=None)  # Load full test data
     print("Data loaded")
 
     # Update the model loading logic to use the specified checkpoint and hyperparameters
-    checkpoint_path = 'checkpoints/2025-10-11_12-29-46/pose-transformer-epoch=02-val_acc=0.849.ckpt'
-    hyperparameters_path = 'checkpoints/2025-10-11_12-29-46/hyperparameters.json'
+    # checkpoint_path = 'checkpoints/2025-10-11_14-27-12/pose-transformer-epoch=09-val_acc=0.789.ckpt'
+    # hyperparameters_path = 'checkpoints/2025-10-11_14-27-12/hyperparameters.json'
+    # checkpoint_path = 'checkpoints/2025-10-12_19-06-19/pose-transformer-epoch=29-val_acc=0.974.ckpt'
+    # hyperparameters_path = 'checkpoints/2025-10-12_19-06-19/hyperparameters.json'
+    checkpoint_path = 'checkpoints/2025-10-12_22-53-09/pose-transformer-epoch=01-val_acc=0.802.ckpt'
+    hyperparameters_path = 'checkpoints/2025-10-12_22-53-09/hyperparameters.json'
 
     # Load hyperparameters
     if os.path.exists(hyperparameters_path):
@@ -155,25 +164,44 @@ if __name__ == "__main__":
     print("Model created")
 
     # Test the model
-    results = test_dual_mouse_model(df, model, config)
+    results = test_dual_mouse_model(test_df, model, config)
 
     if results:
         print("Test completed successfully")
 
-        # Plot predicted label distributions for all mice
+        # Plot predicted and actual label distributions for all mice
         import matplotlib.pyplot as plt
         label_mapping = results['label_mapping']
         num_mice = len(results['mouse_predictions'])
         plt.figure(figsize=(6 * num_mice, 5))
         for i in range(num_mice):
             preds = results['mouse_predictions'][i]
+            actuals = results['mouse_labels'][i]  # Assuming actual labels are available in results
+
             plt.subplot(1, num_mice, i+1)
-            labels, counts = np.unique(preds, return_counts=True)
-            label_names = [label_mapping[l] if l in label_mapping else str(l) for l in labels]
-            plt.bar(label_names, counts)
-            plt.xlabel('Predicted Label')
+
+            # Predicted labels
+            labels_pred, counts_pred = np.unique(preds, return_counts=True)
+            label_names_pred = [label_mapping[l] if l in label_mapping else str(l) for l in labels_pred]
+
+            # Actual labels
+            labels_actual, counts_actual = np.unique(actuals, return_counts=True)
+            label_names_actual = [label_mapping[l] if l in label_mapping else str(l) for l in labels_actual]
+
+            # Plot histograms
+            width = 0.4
+            x_pred = np.arange(len(labels_pred))
+            x_actual = np.arange(len(labels_actual)) + width
+
+            plt.bar(x_pred, counts_pred, width=width, label='Predicted', align='center')
+            plt.bar(x_actual, counts_actual, width=width, label='Actual', align='center')
+
+            plt.xticks(ticks=x_pred, labels=label_names_pred, rotation=45, ha='right')
+            plt.xlabel('Label')
             plt.ylabel('Count')
-            plt.title(f'Mouse {i+1} Predicted Label Distribution')
+            plt.title(f'Mouse {i+1} Label Distribution')
+            plt.legend()
+
         plt.tight_layout()
         plt.show()
     else:

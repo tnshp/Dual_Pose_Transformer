@@ -22,65 +22,48 @@ warnings.filterwarnings('ignore', category=UserWarning)
 import pandas as pd
 
 def create_dataloaders(
-    df: pd.DataFrame,
-    config: dict,
-    train_ratio: float = 0.7,
-    val_ratio: float = 0.15,
-    test_ratio: float = 0.15
-) -> Tuple[DataLoader, DataLoader, DataLoader]:
-    """
-    Create train/validation/test dataloaders.
-    """
-    # Split data by mouse
-    mice_dfs = split_data(df)
-    full_dataset = MultiMiceDatasetLazy(
-        mice_dfs=mice_dfs,
-        sequence_length=config['sequence_length'],
-        frame_interval=config['frame_interval'],
-        pose_columns=[
+    train_df: pd.DataFrame,
+    test_df: Optional[pd.DataFrame] = None,
+    config: dict = None,
+    pose_columns=[
             'ear_left_x', 'ear_right_x', 'hip_left_x', 'hip_right_x',
             'neck_x', 'nose_x', 'tail_base_x',
             'ear_left_y', 'ear_right_y', 'hip_left_y', 'hip_right_y',
             'neck_y', 'nose_y', 'tail_base_y'
-        ],
+        ]
+   ) -> Tuple[DataLoader, DataLoader, DataLoader]:
+    """
+    Create train/validation/test dataloaders.
+    """
+    # Split data by mouse
+
+    # Create datasets
+    train_dataset = MultiMiceDatasetLazy(
+        mice_dfs=split_data(train_df),
+        sequence_length=config['sequence_length'],
+        frame_interval=config['frame_interval'],
+        pose_columns=pose_columns,
         video_size=config['video_size'],
-        normalize_mode=config['normalize_mode']
+        normalize_mode=config['normalize_mode'],
+        sampling_technique=config.get('sampling', 'none')
     )
 
-    # Apply sampling technique to balance the dataset
-    # sampling = config.get('sampling', 'smote')
-    # if sampling == 'smote':
-    #     full_dataset.apply_smote()
-    # elif sampling == 'oversample':
-    #     full_dataset.apply_simple_oversample()
-
-
-    # Split dataset
-    total_size = len(full_dataset)
-    train_size = int(train_ratio * total_size)
-    val_size = int(val_ratio * total_size)
-    test_size = total_size - train_size - val_size
-
-
-    train_dataset, val_dataset, test_dataset = random_split(
-        full_dataset, [train_size, val_size, test_size],
-        generator=torch.Generator().manual_seed(42)
+    test_dataset = MultiMiceDatasetLazy(
+        mice_dfs=split_data(test_df),
+        sequence_length=config['sequence_length'],
+        frame_interval=config['frame_interval'],
+        pose_columns=pose_columns,
+        video_size=config['video_size'],
+        normalize_mode=config['normalize_mode'],
+        sampling_technique=None  # No sampling for validation
     )
+
 
     # Create dataloaders
     train_loader = DataLoader(
         train_dataset,
         batch_size=config['batch_size'],
         shuffle=True,
-        num_workers=config['num_workers'],
-        pin_memory=config['pin_memory'],
-        persistent_workers=True if config['num_workers'] > 0 else False
-    )
-
-    val_loader = DataLoader(
-        val_dataset,
-        batch_size=config['batch_size'],
-        shuffle=False,
         num_workers=config['num_workers'],
         pin_memory=config['pin_memory'],
         persistent_workers=True if config['num_workers'] > 0 else False
@@ -95,12 +78,9 @@ def create_dataloaders(
         persistent_workers=True if config['num_workers'] > 0 else False
     )
 
-    # Add debugging checks to log data statistics and detect NaN values in the training data
-    if df.isna().any().any():
-        print("NaN detected in the dataset")    
-    return train_loader, val_loader, test_loader, full_dataset.get_num_classes()
+    return train_loader, test_loader, train_dataset.get_num_classes()
 
-def train_model(config: dict, df: pd.DataFrame):
+def train_model(config: dict, train_df: pd.DataFrame, test_df: pd.DataFrame = None):
     """
     Main training function.
     """
@@ -113,18 +93,18 @@ def train_model(config: dict, df: pd.DataFrame):
         'neck_y', 'nose_y', 'tail_base_y'
     ]
 
-    missing_cols = [col for col in required_cols if col not in df.columns]
+    missing_cols = [col for col in required_cols if col not in train_df.columns]
     if missing_cols:
         raise ValueError(f"Missing required columns: {missing_cols}")
 
     # Check for both mice
-    mice_present = df['mouse_id'].unique()
+    mice_present = train_df['mouse_id'].unique()
     if 1 not in mice_present or 2 not in mice_present:
         raise ValueError(f"Both mouse_id=1 and mouse_id=2 required, found: {mice_present}")
 
 
     # Create dataloaders
-    train_loader, val_loader, test_loader, num_classes = create_dataloaders(df, config)
+    train_loader, test_loader, num_classes = create_dataloaders(train_df=train_df, test_df=test_df, config=config)
 
     # Update config with actual number of classes
     config['num_classes'] = num_classes
@@ -188,7 +168,7 @@ def train_model(config: dict, df: pd.DataFrame):
     )
 
     # Training
-    trainer.fit(model, train_loader, val_loader)
+    trainer.fit(model, train_loader, test_loader)
 
     # Load best model for testing
     best_model_path = checkpoint_callback.best_model_path
@@ -198,7 +178,6 @@ def train_model(config: dict, df: pd.DataFrame):
     # Test
     test_results = trainer.test(model, test_loader)
 
-
     return model, test_results
 
 
@@ -206,11 +185,8 @@ if __name__ == "__main__":
   
     PATH  = '/mnt/d/ML/Kaggle/MABe/Dataset/MABe-mouse-behavior-detection'
     lab = 'CautiousGiraffe'
-    df = load_data(PATH, lab)
-    df_list = split_data(df)
-   
-
-
+    train_df, test_df = load_data(PATH, lab, split=0.7)
+    # test_df = load_data(PATH, lab, split=None)  # Load full test data
     config = {
         # Data parameters
         'sequence_length': 32,
@@ -233,13 +209,13 @@ if __name__ == "__main__":
 
         # Training parameters
         'batch_size': 128,
-        'learning_rate': 1e-4,
+        'learning_rate': 2e-4,
         'warmup_steps': 500,
         'weight_decay': 1e-5,
         'label_smoothing': 0.1,
-        'max_epochs': 10,
-        'patience': 15,
-        'gradient_clip_val': 0.7,
+        'max_epochs': 30,
+        'patience': 10, 
+        'gradient_clip_val': 1,
         'accumulate_grad_batches': 1,
         'precision': '32-true',
         'val_check_interval': 1.0,
@@ -251,12 +227,6 @@ if __name__ == "__main__":
         'log_dir': './logs',
     }
 
-    train_loader, val_loader, test_loader, num_classes = create_dataloaders(df, config)
-    batch = next(iter(train_loader))
-    mouse_seqs, labels = batch[0], batch[1]
-    for i, seq in enumerate(mouse_seqs):
-        print(f"Mouse {i+1} sequence shape: {seq.shape}")
-    print(f"Labels shape: {labels.shape}")
     # Create directories
     Path(config['checkpoint_dir']).mkdir(exist_ok=True)
     Path(config['log_dir']).mkdir(exist_ok=True)
@@ -267,6 +237,6 @@ if __name__ == "__main__":
 
     #Train model
     try:
-        model, results = train_model(config, df )
+        model, results = train_model(config, train_df, test_df)
     except Exception as e:
         raise RuntimeError(f"Training failed: {e}")

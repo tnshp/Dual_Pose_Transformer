@@ -13,8 +13,9 @@ lab = 'CautiousGiraffe'
 lab_meta = meta_df[meta_df['lab_id'] == lab]
 
 print('Loading data...')
-df = load_data(PATH, lab)
-df_list = split_data(df)
+train_df, test_df = load_data(PATH, lab, split=0.8)
+# train_df_list = split_data(train_df)
+print(train_df.keys())
 pose_cols = [
         'ear_left_x', 'ear_right_x', 'hip_left_x', 'hip_right_x',
         'neck_x', 'nose_x', 'tail_base_x',
@@ -23,7 +24,7 @@ pose_cols = [
     ]
 
 video_size = (600, 600)
-data = MultiMiceDatasetLazy(df_list, video_size=video_size, pose_columns=pose_cols)
+data = MultiMiceDatasetLazy(split_data(test_df), video_size=video_size, pose_columns=pose_cols)
 loader = DataLoader(data, batch_size=4, shuffle=True)
 
 # Inspect a batch

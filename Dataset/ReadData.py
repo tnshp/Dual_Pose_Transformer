@@ -66,27 +66,52 @@ def split_data(df):
         
     return mouse_dfs
 
-def load_data(PATH, lab):
+def load_data(PATH, lab, split=None):
 
     meta_df = pd.read_csv(os.path.join(PATH, 'train.csv'))
     
     lab_meta = meta_df[meta_df['lab_id'] == lab]
 
     print('Loading data...')
-    df, body_parts = create_df(lab_meta.index, meta_df, path=PATH)
-    df.fillna({'action': 'nothing'}, inplace=True)
-    x_columns = [col for col in df.columns if col.endswith('_x')]
-    y_columns = [col for col in df.columns if col.endswith('_y')]
+    if split is None:
+        df, body_parts = create_df(lab_meta.index, meta_df, path=PATH)
+        df.fillna({'action': 'nothing'}, inplace=True)
+        x_columns = [col for col in df.columns if col.endswith('_x')]
+        y_columns = [col for col in df.columns if col.endswith('_y')]
 
-    # Calculate the median for x and y columns for each row
-    overall_x_median = df[x_columns].median(axis=1)
-    overall_y_median = df[y_columns].median(axis=1)
+        # Calculate the median for x and y columns for each row
+        overall_x_median = df[x_columns].median(axis=1)
+        overall_y_median = df[y_columns].median(axis=1)
 
-    # Fill NaN values in x and y columns using NumPy for faster computation
-    df[x_columns] = df[x_columns].where(~df[x_columns].isna(), overall_x_median, axis=0)
-    df[y_columns] = df[y_columns].where(~df[y_columns].isna(), overall_y_median, axis=0)
+        # Fill NaN values in x and y columns using NumPy for faster computation
+        df[x_columns] = df[x_columns].where(~df[x_columns].isna(), overall_x_median, axis=0)
+        df[y_columns] = df[y_columns].where(~df[y_columns].isna(), overall_y_median, axis=0)
 
-    return df
+        return df
+    else:
+        split_idx = int(len(lab_meta.index) * split)
+        train_df, body_parts = create_df(lab_meta.index[:split_idx], meta_df, path=PATH)
+
+        test_df, body_parts = create_df(lab_meta.index[split_idx:], meta_df, path=PATH)
+
+        train_df.fillna({'action': 'nothing'}, inplace=True)
+        test_df.fillna({'action': 'nothing'}, inplace=True)
+
+        x_columns = [col for col in train_df.columns if col.endswith('_x')]
+        y_columns = [col for col in train_df.columns if col.endswith('_y')]
+
+        # Calculate the median for x and y columns for each row
+        overall_x_median = train_df[x_columns].median(axis=1)
+        overall_y_median = train_df[y_columns].median(axis=1)
+
+        # Fill NaN values in x and y columns using NumPy for faster computation
+        train_df[x_columns] = train_df[x_columns].where(~train_df[x_columns].isna(), overall_x_median, axis=0)
+        train_df[y_columns] = train_df[y_columns].where(~train_df[y_columns].isna(), overall_y_median, axis=0)
+        test_df[x_columns] = test_df[x_columns].where(~test_df[x_columns].isna(), overall_x_median, axis=0)
+        test_df[y_columns] = test_df[y_columns].where(~test_df[y_columns].isna(), overall_y_median, axis=0)
+        
+        return train_df, test_df
+    
 
 def summary_df(df):
     summary = []

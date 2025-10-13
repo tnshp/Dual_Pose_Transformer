@@ -300,3 +300,51 @@ class DualPoseTransformerLightning(pl.LightningModule):
         self.log('test_loss', outputs_dict['test_loss'], prog_bar=True, sync_dist=True)
         self.log('test_acc', outputs_dict['test_acc'], prog_bar=True, sync_dist=True)
         return outputs_dict
+
+    def train_model(model, train_loader, val_loader, config):
+        """
+        Train the model using the provided data loaders.
+
+        Args:
+            model: The model to train.
+            train_loader: DataLoader for the training data.
+            val_loader: DataLoader for the validation data.
+            config: Configuration dictionary with training parameters.
+
+        Returns:
+            The trained model.
+        """
+        # Initialize PyTorch Lightning trainer
+        trainer = pl.Trainer(
+            max_epochs=config['max_epochs'],
+            gpus=config['gpus'],
+            precision=config['precision'],
+            callbacks=[
+                pl.callbacks.ModelCheckpoint(
+                    dirpath=model.run_checkpoint_dir,
+                    filename='best-checkpoint',
+                    monitor='val_loss',
+                    mode='min',
+                    save_top_k=1
+                ),
+                pl.callbacks.EarlyStopping(
+                    monitor='val_loss',
+                    patience=config['early_stopping_patience'],
+                    mode='min',
+                    verbose=True
+                )
+            ],
+            logger=pl.loggers.TensorBoardLogger(
+                save_dir=os.path.join(model.run_checkpoint_dir, 'logs'),
+                name='lightning_logs',
+                version=1
+            )
+        )
+
+        # Use only train and validation loaders (test split is used as validation)
+        trainer.fit(model, train_loader, val_loader)
+
+        # Test
+        test_results = trainer.test(model, val_loader)  # Use validation loader for testing
+
+        return model, test_results
